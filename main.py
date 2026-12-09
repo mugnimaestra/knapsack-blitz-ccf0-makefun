@@ -14,6 +14,8 @@ def _run():
     raw = chunks[0] if len(chunks) == 1 else b"".join(chunks)
 
     if len(raw) >= 120_000:
+        import sys
+        sys.path.insert(0, __file__.rsplit("/", 1)[0] if "/" in __file__ else ".")
         from _big import solve_big
         out = solve_big(raw)
     else:
@@ -73,6 +75,10 @@ def _run():
                 append(str(uvs[0]))
             else:
                 if solve_hard is None:
+                    import sys
+                    d = __file__.rsplit("/", 1)[0] if "/" in __file__ else "."
+                    if d not in sys.path:
+                        sys.path.insert(0, d)
                     from _core import solve_hard
                 append(str(solve_hard(W, uws, uvs)))
 

@@ -1,158 +1,223 @@
 import _bisect
 
 
-def mitm_lb16(W, ws, vs, s, best):
+def solve_mitm_pen(W, ws, vs, s, acc_w, acc_v, best):
     bis_left = _bisect.bisect_left
     n = len(ws)
-    k = 8 if n >= 16 else (n >> 1)
-    lo_b = s - k
-    if lo_b < 0:
-        lo_b = 0
-    hi_b = lo_b + (k << 1)
-    if hi_b > n:
-        hi_b = n
-        lo_b = hi_b - (k << 1)
-    fixed_w = sum(ws[:lo_b])
-    fixed_v = sum(vs[:lo_b])
-    rem_W = W - fixed_w
-    if rem_W < 0:
-        return best
-    vshift = (sum(vs[lo_b:hi_b]) + 1).bit_length()
-    vmask = (1 << vshift) - 1
-    rtag = 1 << vshift
-    shift = vshift + 1
-    A = [0]
-    for i in range(lo_b, lo_b + k):
-        d = (ws[i] << shift) + vs[i]
-        A += list(map(d.__add__, A))
-    A.sort()
-    cut = bis_left(A, (rem_W + 1) << shift)
-    if cut < len(A):
-        del A[cut:]
-    B = [(rem_W << shift) | rtag]
-    for i in range(lo_b + k, hi_b):
-        d = (-ws[i] << shift) + vs[i]
-        B += list(map(d.__add__, B))
-    B.sort()
-    cut = bis_left(B, 0)
-    if cut:
-        del B[:cut]
-    if A and B:
+    rem = W - acc_w
+    ws_s = ws[s]
+    vs_s = vs[s]
+
+    pens = []
+    pa = pens.append
+    for i in range(s):
+        wi = ws[i]
+        vi = vs[i]
+        pa((vi * ws_s - wi * vs_s, -wi, -vi))
+    for i in range(s, n):
+        wi = ws[i]
+        vi = vs[i]
+        pa((wi * vs_s - vi * ws_s, wi, vi))
+    pens.sort()
+
+    if n >= 18:
+        k = 9
+        sub = pens[:18]
+        extra = pens[18:]
+        w_off0 = rem
+        v_off0 = 0
+        for _, dw, dv in pens:
+            w_off0 += dw if dw >= 0 else -dw
+            v_off0 += dv if dv >= 0 else -dv
+        vbits0 = (2 * v_off0 + 1).bit_length()
+        vmask0 = (1 << vbits0) - 1
+        rtag0 = 1 << vbits0
+        shift0 = vbits0 + 1
+        A = [(w_off0 << shift0) + v_off0]
+        for _, dw, dv in sub[:k]:
+            d = (dw << shift0) + dv
+            A += list(map(d.__add__, A))
+        A.sort()
+        B = [((rem + w_off0) << shift0) | rtag0 | v_off0]
+        for _, dw, dv in sub[k:]:
+            d = (-dw << shift0) + dv
+            B += list(map(d.__add__, B))
+        B.sort()
         A.append(1 << 200)
+        base0 = acc_v - (v_off0 << 1)
+        need0 = best - base0
+
         nl = iter(A).__next__
         pl = nl()
         blv = 0
         for pr in B:
             while pl < pr:
-                lv = pl & vmask
+                lv = pl & vmask0
                 if lv > blv:
                     blv = lv
                 pl = nl()
-            tot = fixed_v + (pr & vmask) + blv
-            if tot > best:
-                best = tot
-    return best
+            tot = (pr & vmask0) + blv
+            if tot > need0:
+                need0 = tot
 
+        for p_e, dw_e, dv_e in extra:
+            slack_cur = (acc_v - (base0 + need0) - 1) * ws_s + rem * vs_s
+            if p_e > slack_cur:
+                break
+            gap_shift0 = (((slack_cur - p_e) // vs_s + 1) << shift0) if vs_s > 0 else (W << shift0)
+            d_shift = (-dw_e << shift0) + dv_e
+            nl = iter(A).__next__
+            pl = nl()
+            blv = 0
+            for pr in B:
+                pr2 = pr + d_shift
+                lo_p = pr2 - gap_shift0
+                while pl < lo_p:
+                    pl = nl()
+                while pl < pr2:
+                    lv = pl & vmask0
+                    if lv > blv:
+                        blv = lv
+                    pl = nl()
+                tot = (pr2 & vmask0) + blv
+                if tot > need0:
+                    need0 = tot
+        best = base0 + need0
 
-def solve_mitm(W, ws, vs, best, gap_w):
-    bis_left = _bisect.bisect_left
-    n = len(ws)
-    idx = sorted(range(n), key=ws.__getitem__, reverse=True)
-    wws = [ws[i] for i in idx]
-    wvs = [vs[i] for i in idx]
-    mid = n >> 1
-    rws = wws[:mid]
-    rvs = wvs[:mid]
-    lws = wws[mid:]
-    lvs = wvs[mid:]
-    sum_L = sum(lws)
+    slack = (acc_v - best - 1) * ws_s + rem * vs_s
+    if slack < 0:
+        return best
+    gap_w = slack // vs_s if vs_s > 0 else W
 
-    vshift = (sum(wvs) + 1).bit_length()
-    vmask = (1 << vshift) - 1
-    rtag = 1 << vshift
-    shift = vshift + 1
+    surv = [x for x in pens if x[0] <= slack]
+    m = len(surv)
+    if m == 0:
+        return best
+    surv.reverse()
 
-    mR = len(rws)
-    suf_r = [0] * (mR + 1)
-    for i in range(mR - 1, -1, -1):
-        suf_r[i] = suf_r[i + 1] + rws[i]
+    w_off = rem
+    v_off = 0
+    for _, dw, dv in surv:
+        w_off += dw if dw >= 0 else -dw
+        v_off += dv if dv >= 0 else -dv
+    vbits = (2 * v_off + 1).bit_length()
+    vmask = (1 << vbits) - 1
+    rtag = 1 << vbits
+    shift = vbits + 1
+    wv_bits = (2 * w_off + 1).bit_length() + shift
+    wv_mask = (1 << wv_bits) - 1
 
-    R = [(W << shift) | rtag]
-    k1 = 5 if mR > 5 else mR
-    for i in range(k1):
-        d = (-rws[i] << shift) + rvs[i]
-        R += list(map(d.__add__, R))
-    R.sort()
-    hi = bis_left(R, 0)
-    if hi:
-        del R[:hi]
-    ub_r = (sum_L + gap_w + suf_r[k1] + 1) << shift
-    rcut = bis_left(R, ub_r)
-    if rcut < len(R):
-        del R[rcut:]
-    for i in range(k1, mR):
-        d = (-rws[i] << shift) + rvs[i]
-        lo = bis_left(R, -d)
-        if lo < len(R):
-            R += list(map(d.__add__, R[lo:]))
-            R.sort()
-        ub_r = (sum_L + gap_w + suf_r[i + 1] + 1) << shift
-        rcut = bis_left(R, ub_r)
-        if rcut < len(R):
-            del R[rcut:]
-
+    R = [((rem + w_off) << shift) | rtag | v_off]
+    lim = (slack + 1) << wv_bits
+    r_sorted = True
+    split_i = 0
+    for i in range(m):
+        rem_left = m - i
+        if (len(R) << 1) >= (1 << (rem_left - 1)):
+            break
+        p, dw, dv = surv[i]
+        d = (p << wv_bits) - (dw << shift) + dv
+        if len(R) >= 128:
+            if not r_sorted:
+                R.sort()
+                cut = bis_left(R, lim)
+                if cut < len(R):
+                    del R[cut:]
+                r_sorted = True
+            cut = bis_left(R, lim - d)
+            if cut:
+                R += list(map(d.__add__, R[:cut]))
+                R.sort()
+        else:
+            R += list(map(d.__add__, R))
+            r_sorted = False
+        split_i = i + 1
+    if not r_sorted:
+        R.sort()
+        cut = bis_left(R, lim)
+        if cut < len(R):
+            del R[cut:]
     if not R:
         return best
+    R = list(map(wv_mask.__and__, R))
+    R.sort()
 
-    min_rem_R = R[0] >> shift
-    max_rem_R = R[-1] >> shift
-
-    mL = len(lws)
-    suf_l = [0] * (mL + 1)
+    min_t = R[0] >> shift
+    max_t = R[-1] >> shift
+    l_items = surv[split_i:]
+    mL = len(l_items)
+    suf_pos = [0] * (mL + 1)
+    suf_neg = [0] * (mL + 1)
     for i in range(mL - 1, -1, -1):
-        suf_l[i] = suf_l[i + 1] + lws[i]
-    limit_L = (max_rem_R + 1) << shift
+        dw = l_items[i][1]
+        if dw > 0:
+            suf_pos[i] = suf_pos[i + 1] + dw
+            suf_neg[i] = suf_neg[i + 1]
+        else:
+            suf_pos[i] = suf_pos[i + 1]
+            suf_neg[i] = suf_neg[i + 1] + dw
 
-    L = [0]
+    L = [(w_off << shift) + v_off]
     k0 = 5 if mL > 5 else mL
     for i in range(k0):
-        d = (lws[i] << shift) + lvs[i]
+        _, dw, dv = l_items[i]
+        d = (dw << shift) + dv
         L += list(map(d.__add__, L))
     L.sort()
-    lo = bis_left(L, limit_L)
-    if lo < len(L):
-        del L[lo:]
-    lb_l = min_rem_R - gap_w - suf_l[k0]
-    if lb_l > 0:
-        lcut = bis_left(L, lb_l << shift)
-        if lcut:
-            del L[:lcut]
+    hi_l = (max_t - suf_neg[k0] + 1) << shift
+    c = bis_left(L, hi_l)
+    if c < len(L):
+        del L[c:]
+    lo_l = (min_t - gap_w - suf_pos[k0]) << shift
+    if lo_l > 0:
+        c = bis_left(L, lo_l)
+        if c:
+            del L[:c]
     for i in range(k0, mL):
-        d = (lws[i] << shift) + lvs[i]
-        cut = bis_left(L, limit_L - d)
-        if cut:
-            L += list(map(d.__add__, L[:cut]))
-            L.sort()
-        lb_l = min_rem_R - gap_w - suf_l[i + 1]
-        if lb_l > 0:
-            lcut = bis_left(L, lb_l << shift)
-            if lcut:
-                del L[:lcut]
-
+        _, dw, dv = l_items[i]
+        d = (dw << shift) + dv
+        L += list(map(d.__add__, L))
+        L.sort()
+        hi_l = (max_t - suf_neg[i + 1] + 1) << shift
+        c = bis_left(L, hi_l)
+        if c < len(L):
+            del L[c:]
+        lo_l = (min_t - gap_w - suf_pos[i + 1]) << shift
+        if lo_l > 0:
+            c = bis_left(L, lo_l)
+            if c:
+                del L[:c]
     if not L:
         return best
 
     L.append(1 << 200)
-    next_l = iter(L).__next__
-    pl = next_l()
-    best_lv = 0
-    for pr in R:
-        while pl < pr:
-            lv = pl & vmask
-            if lv > best_lv:
-                best_lv = lv
-            pl = next_l()
-        tot = (pr & vmask) + best_lv
-        if tot > best:
-            best = tot
-    return best
+    nl = iter(L).__next__
+    pl = nl()
+    base = acc_v - (v_off << 1)
+    need = best - base
+    blv = 0
+    if gap_w < ((max_t - min_t) >> 2):
+        gap_shift = (gap_w + 1) << shift
+        for pr in R:
+            lo_p = pr - gap_shift
+            while pl < lo_p:
+                pl = nl()
+            while pl < pr:
+                lv = pl & vmask
+                if lv > blv:
+                    blv = lv
+                pl = nl()
+            tot = (pr & vmask) + blv
+            if tot > need:
+                need = tot
+    else:
+        for pr in R:
+            while pl < pr:
+                lv = pl & vmask
+                if lv > blv:
+                    blv = lv
+                pl = nl()
+            tot = (pr & vmask) + blv
+            if tot > need:
+                need = tot
+    return base + need

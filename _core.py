@@ -1,4 +1,22 @@
 def solve_hard(W, ws, vs):
+    base0 = 0
+    if 0 in ws:
+        nws = []
+        nvs = []
+        for w, v in zip(ws, vs):
+            if w == 0:
+                base0 += v
+            else:
+                nws.append(w)
+                nvs.append(v)
+        ws, vs = nws, nvs
+        if not ws:
+            return base0
+        if sum(ws) <= W:
+            return base0 + sum(vs)
+        if len(ws) == 1:
+            return base0 + vs[0]
+
     n = len(ws)
     if W <= 128 and n > (W << 2):
         half = W >> 1
@@ -29,9 +47,9 @@ def solve_hard(W, ws, vs):
         ws, vs = nws, nvs
         n = len(ws)
         if sum(ws) <= W:
-            return sum(vs)
+            return base0 + sum(vs)
         if n == 1:
-            return vs[0]
+            return base0 + vs[0]
 
     items = [(-v / w, w, v) for w, v in zip(ws, vs)]
     items.sort()
@@ -71,18 +89,23 @@ def solve_hard(W, ws, vs):
             if r == 0:
                 break
 
-    u0 = acc_v + ((rem * vs[s + 1]) // ws[s + 1] if s + 1 < n else 0)
+    sp1 = s + 1
+    u0 = acc_v + ((rem * vs[sp1]) // ws[sp1] if sp1 < n else 0)
     u1 = acc_v + vs_s + (-((ws_s - rem) * vs[s - 1]) // ws[s - 1]) if s > 0 else 0
     u2 = u0 if u0 >= u1 else u1
     if u2 <= best:
-        return best
+        return base0 + best
 
     if s > 0:
+        w_sp1 = ws[sp1] if sp1 < n else 1
+        v_sp1 = vs[sp1] if sp1 < n else 0
         for k in range(s - 1, max(-1, s - 6), -1):
             r2 = rem + ws[k] - ws_s
             if r2 >= 0:
                 cand = acc_v - vs[k] + vs_s
-                for i in range(s + 1, n):
+                if cand + (r2 * v_sp1) // w_sp1 <= best:
+                    continue
+                for i in range(sp1, n):
                     wi = ws[i]
                     if wi <= r2:
                         r2 -= wi
@@ -91,8 +114,8 @@ def solve_hard(W, ws, vs):
                             break
                 if cand > best:
                     best = cand
-        if u2 <= best:
-            return best
+                    if u2 <= best:
+                        return base0 + best
         if n > 30 and 1000 < W <= 50_000:
             for k in range(s - 1, max(-1, s - 6), -1):
                 r2 = rem + ws[k]
@@ -103,12 +126,12 @@ def solve_hard(W, ws, vs):
                 cand = acc_v - vs[k] + best_add
                 if cand > best:
                     best = cand
-            if u2 <= best:
-                return best
+                    if u2 <= best:
+                        return base0 + best
 
     slack = (acc_v - best - 1) * ws_s + rem * vs_s
     if slack < 0:
-        return best
+        return base0 + best
 
     base_v = 0
     rem_w = W
@@ -116,6 +139,9 @@ def solve_hard(W, ws, vs):
     cvs = []
     ca = cws.append
     va = cvs.append
+    sw = 0
+    sv = 0
+    max_cw = 0
     for i in range(s):
         wi = ws[i]
         vi = vs[i]
@@ -125,35 +151,45 @@ def solve_hard(W, ws, vs):
         else:
             ca(wi)
             va(vi)
+            sw += wi
+            sv += vi
+            if wi > max_cw:
+                max_cw = wi
     for i in range(s, n):
         wi = ws[i]
         vi = vs[i]
         if wi * vs_s - vi * ws_s <= slack:
             ca(wi)
             va(vi)
-
-    if rem_w < 0:
-        return best
-
-    fws = []
-    fvs = []
-    fa = fws.append
-    fv = fvs.append
-    sw = 0
-    sv = 0
-    for wi, vi in zip(cws, cvs):
-        if wi <= rem_w:
-            fa(wi)
-            fv(vi)
             sw += wi
             sv += vi
-    cws, cvs = fws, fvs
+            if wi > max_cw:
+                max_cw = wi
+
+    if rem_w < 0:
+        return base0 + best
+
+    if max_cw > rem_w:
+        fws = []
+        fvs = []
+        fa = fws.append
+        fv = fvs.append
+        sw = 0
+        sv = 0
+        for wi, vi in zip(cws, cvs):
+            if wi <= rem_w:
+                fa(wi)
+                fv(vi)
+                sw += wi
+                sv += vi
+        cws, cvs = fws, fvs
     m = len(cws)
     if m == 0:
-        return base_v if base_v > best else best
+        ans = base_v if base_v > best else best
+        return base0 + ans
     if sw <= rem_w:
         tot = base_v + sv
-        return tot if tot > best else best
+        return base0 + (tot if tot > best else best)
 
     if m <= 36:
         suf_v = [0] * (m + 1)
@@ -164,16 +200,20 @@ def solve_hard(W, ws, vs):
             min_w[i] = mw if mw < min_w[i + 1] else min_w[i + 1]
         target = best - base_v
         stack = [(0, rem_w, 0)]
+        spop = stack.pop
+        sapp = stack.append
         nodes = 0
         solved = True
+        node_lim = 50 if (m <= 30 and m * rem_w > 200_000 and m * sv > 200_000) else 600
         if rem_w <= 10_000_000 and sv <= 10_000_000_000:
             ratios = [v / w for w, v in zip(cws, cvs)]
+            t1 = target + 0.999999
             while stack:
-                idx, cap, cur_v = stack.pop()
-                if cur_v + suf_v[idx] <= target or cur_v + cap * ratios[idx] + 1e-6 < target + 1:
+                idx, cap, cur_v = spop()
+                if cur_v + suf_v[idx] <= target or cur_v + cap * ratios[idx] < t1:
                     continue
                 nodes += 1
-                if nodes > 600:
+                if nodes > node_lim:
                     solved = False
                     break
                 j = idx
@@ -183,22 +223,24 @@ def solve_hard(W, ws, vs):
                     j += 1
                 if cur_v > target:
                     target = cur_v
+                    t1 = target + 0.999999
                 jp = j + 1
-                if jp < m and cap >= min_w[jp] and cur_v + suf_v[jp] > target and cur_v + cap * ratios[jp] + 1e-6 >= target + 1:
-                    stack.append((jp, cap, cur_v))
+                if jp < m and cap >= min_w[jp] and cur_v + suf_v[jp] > target and cur_v + cap * ratios[jp] >= t1:
+                    sapp((jp, cap, cur_v))
                 for k in range(j - 1, idx - 1, -1):
                     cap += cws[k]
                     cur_v -= cvs[k]
                     kp = k + 1
-                    if kp < m and cap >= min_w[kp] and cur_v + suf_v[kp] > target and cur_v + cap * ratios[kp] + 1e-6 >= target + 1:
-                        stack.append((kp, cap, cur_v))
+                    if kp < m and cap >= min_w[kp] and cur_v + suf_v[kp] > target and cur_v + cap * ratios[kp] >= t1:
+                        sapp((kp, cap, cur_v))
         else:
+            t1 = target + 1
             while stack:
-                idx, cap, cur_v = stack.pop()
-                if cur_v + suf_v[idx] <= target or cap * cvs[idx] < (target - cur_v + 1) * cws[idx]:
+                idx, cap, cur_v = spop()
+                if cur_v + suf_v[idx] <= target or cap * cvs[idx] < (t1 - cur_v) * cws[idx]:
                     continue
                 nodes += 1
-                if nodes > 600:
+                if nodes > node_lim:
                     solved = False
                     break
                 j = idx
@@ -208,40 +250,85 @@ def solve_hard(W, ws, vs):
                     j += 1
                 if cur_v > target:
                     target = cur_v
+                    t1 = target + 1
                 jp = j + 1
-                if jp < m and cap >= min_w[jp] and cur_v + suf_v[jp] > target and cap * cvs[jp] >= (target - cur_v + 1) * cws[jp]:
-                    stack.append((jp, cap, cur_v))
+                if jp < m and cap >= min_w[jp] and cur_v + suf_v[jp] > target and cap * cvs[jp] >= (t1 - cur_v) * cws[jp]:
+                    sapp((jp, cap, cur_v))
                 for k in range(j - 1, idx - 1, -1):
                     cap += cws[k]
                     cur_v -= cvs[k]
                     kp = k + 1
-                    if kp < m and cap >= min_w[kp] and cur_v + suf_v[kp] > target and cap * cvs[kp] >= (target - cur_v + 1) * cws[kp]:
-                        stack.append((kp, cap, cur_v))
+                    if kp < m and cap >= min_w[kp] and cur_v + suf_v[kp] > target and cap * cvs[kp] >= (t1 - cur_v) * cws[kp]:
+                        sapp((kp, cap, cur_v))
         if solved:
             ans = base_v + target
-            return ans if ans > best else best
+            return base0 + (ans if ans > best else best)
         if base_v + target > best:
             best = base_v + target
 
     cap_work = m * rem_w
     val_work = m * sv
     if m <= 30 and cap_work > 200_000 and val_work > 200_000:
-        from _mitm import mitm_lb16, solve_mitm
-        if m >= 18:
-            best = mitm_lb16(W, ws, vs, s, best)
-        slack2 = (acc_v - best - 1) * ws_s + rem * vs_s
-        if slack2 < 0:
-            return best
-        gap_w = slack2 // vs_s
-        ans = base_v + solve_mitm(rem_w, cws, cvs, best - base_v, gap_w)
-        return ans if ans > best else best
+        from _mitm import solve_mitm_pen
+        c_acc_w = 0
+        c_acc_v = 0
+        cs = 0
+        while c_acc_w + cws[cs] <= rem_w:
+            c_acc_w += cws[cs]
+            c_acc_v += cvs[cs]
+            cs += 1
+        c_best = best - base_v
+        if c_acc_v > c_best:
+            c_best = c_acc_v
+        ans = base_v + solve_mitm_pen(rem_w, cws, cvs, cs, c_acc_w, c_acc_v, c_best)
+        return base0 + (ans if ans > best else best)
     if cap_work <= val_work:
         from _dp import swar_cap_dp
         ub = u2 - base_v
         if ub > sv:
             ub = sv
         ans = base_v + swar_cap_dp(rem_w, cws, cvs, ub)
-        return ans if ans > best else best
+        return base0 + (ans if ans > best else best)
     from _dp import val_dp
     ans = base_v + val_dp(rem_w, cws, cvs, sv)
-    return ans if ans > best else best
+    return base0 + (ans if ans > best else best)
+
+
+def solve_rest(nums, pos, rem_t):
+    out = []
+    append = out.append
+    for _ in range(rem_t):
+        n = nums[pos]
+        W = nums[pos + 1]
+        pos += 2
+        end = pos + (n << 1)
+        if n == 0:
+            append("0")
+            continue
+        ws = nums[pos:end:2]
+        vs = nums[pos + 1:end:2]
+        pos = end
+        if sum(ws) <= W:
+            append(str(sum(vs)))
+            continue
+        uws = []
+        uvs = []
+        sw = 0
+        sv = 0
+        wa = uws.append
+        va = uvs.append
+        for w, v in zip(ws, vs):
+            if w <= W and v:
+                wa(w)
+                va(v)
+                sw += w
+                sv += v
+        if not uws:
+            append("0")
+        elif sw <= W:
+            append(str(sv))
+        elif len(uws) == 1:
+            append(str(uvs[0]))
+        else:
+            append(str(solve_hard(W, uws, uvs)))
+    return out
